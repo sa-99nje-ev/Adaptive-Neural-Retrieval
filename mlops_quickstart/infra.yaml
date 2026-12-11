@@ -1,0 +1,98 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: ml-workload
+  namespace: nqtables-mlops
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: ml-developer
+  namespace: nqtables-mlops
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: ml-developer-reader
+  namespace: nqtables-mlops
+rules:
+- apiGroups: [""]
+  resources: ["pods", "pods/log", "services"]
+  verbs: ["get", "list", "watch"]
+- apiGroups: ["apps", "batch"]
+  resources: ["deployments", "jobs"]
+  verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: ml-developer-reader
+  namespace: nqtables-mlops
+subjects:
+- kind: ServiceAccount
+  name: ml-developer
+  namespace: nqtables-mlops
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: ml-developer-reader
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: mlflow-state
+  namespace: nqtables-mlops
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 2Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mlflow
+  namespace: nqtables-mlops
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels: {app: mlflow}
+  template:
+    metadata:
+      labels: {app: mlflow}
+    spec:
+      serviceAccountName: ml-workload
+      automountServiceAccountToken: false
+      containers:
+      - name: mlflow
+        image: nqtables-mlops:v1
+        imagePullPolicy: Never
+        command: ["mlflow", "server"]
+        args: ["--host", "0.0.0.0", "--port", "5000", "--workers", "1", "--backend-store-uri", "sqlite:////state/mlflow.db", "--serve-artifacts", "--artifacts-destination", "/state/artifacts", "--allowed-hosts", "mlflow:5000,localhost:*,127.0.0.1:*"]
+        ports: [{containerPort: 5000}]
+        resources:
+          requests: {cpu: "250m", memory: "384Mi"}
+          limits: {cpu: "2", memory: "2Gi"}
+        readinessProbe:
+          httpGet:
+            path: /health
+            port: 5000
+            httpHeaders: [{name: Host, value: "localhost:5000"}]
+          initialDelaySeconds: 5
+          periodSeconds: 5
+        volumeMounts: [{name: state, mountPath: /state}]
+      volumes:
+      - name: state
+        persistentVolumeClaim: {claimName: mlflow-state}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mlflow
+  namespace: nqtables-mlops
+spec:
+  selector: {app: mlflow}
+  ports: [{port: 5000, targetPort: 5000}]

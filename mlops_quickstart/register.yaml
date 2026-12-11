@@ -1,0 +1,22 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: register-v1
+  namespace: nqtables-mlops
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 900
+  template:
+    spec:
+      serviceAccountName: ml-workload
+      automountServiceAccountToken: false
+      restartPolicy: Never
+      containers:
+      - name: gate
+        image: nqtables-mlops:v1
+        imagePullPolicy: Never
+        command: ["python", "register.py"]
+        env: [{name: MLFLOW_TRACKING_URI, value: "http://mlflow:5000"}]
+        resources:
+          requests: {cpu: "250m", memory: "256Mi"}
+          limits: {cpu: "2", memory: "2Gi"}
